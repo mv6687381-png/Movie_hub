@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin - MovieHub</title>
+<style>
+:root{--bg:#0b0d12;--card:#151922;--acc:#e50914;--tx:#e8eaf0;--mut:#8b93a7}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,sans-serif;padding:16px;max-width:760px;margin:auto}
+h1{color:var(--acc)}.card{background:var(--card);border-radius:12px;padding:16px;margin-bottom:16px}
+input,select,textarea{width:100%;background:#0b0d12;color:var(--tx);border:1px solid #2a3040;border-radius:8px;padding:10px;font-size:14px;margin:4px 0 10px}
+label{font-size:13px;color:var(--mut)}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:10px 16px;cursor:pointer;font-weight:600}
+.btn.s{background:#2a3040}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ver{border:1px dashed #2a3040;border-radius:8px;padding:10px;margin-bottom:10px}
+.t{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #222}
+.chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:10px 0}.chk input{width:auto;margin-top:3px}
+#msg{margin-top:10px;font-size:14px}
+</style></head><body>
+<h1>🔒 Admin Panel</h1>
+
+<div class="card" id="login">
+  <label>Admin Password</label><input type="password" id="pw">
+  <button class="btn" onclick="login()">Login</button><div id="lm" style="color:#f87171;margin-top:8px"></div>
+</div>
+
+<div id="panel" style="display:none">
+  <div class="card">
+    <h3>Nayi Movie / Series Upload</h3>
+    <label>Title</label><input id="title">
+    <div class="row">
+      <div><label>Type</label><select id="type"><option value="movie">Movie</option><option value="series">Web Series</option></select></div>
+      <div><label>Year</label><input id="year" maxlength="4"></div>
+    </div>
+    <label>Description</label><textarea id="desc" rows="3"></textarea>
+    <label>Poster image</label><input type="file" id="poster" accept="image/*">
+    <h4>Versions (language + quality)</h4>
+    <div id="vers"></div>
+    <button class="btn s" onclick="addVer()">+ Aur language/quality add karo</button>
+    <div class="chk"><input type="checkbox" id="rights"><label for="rights" style="color:var(--tx)">Main confirm karta/karti hoon ki is content ke rights mere paas hain (meri apni ya licensed).</label></div>
+    <button class="btn" id="pub" onclick="publish()">Upload &amp; Publish</button>
+    <div id="msg"></div>
+  </div>
+  <div class="card"><h3>Uploaded Titles</h3><div id="list"></div></div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function login(){
+  const r=await fetch('/api/login',{method:'POST',body:JSON.stringify({password:$('#pw').value})});
+  if(r.ok)show();else $('#lm').textContent='Galat password';
+}
+async function show(){
+  $('#login').style.display='none';$('#panel').style.display='block';
+  if(!$('#vers').children.length)addVer();list();
+}
+function addVer(){
+  const d=document.createElement('div');d.className='ver';
+  d.innerHTML=`<div class="row"><div><label>Language</label><input class="l" placeholder="Hindi / Tamil / English..."></div>
+  <div><label>Quality</label><select class="q"><option>480p</option><option selected>720p</option><option>1080p</option></select></div></div>
+  <label>Label (optional, jaise "Episode 1" / "Dual Audio")</label><input class="lb">
+  <label>Video file</label><input type="file" class="f" accept="video/*">`;
+  $('#vers').appendChild(d);
+}
+function up(file,kind){
+  return new Promise((ok,no)=>{
+    const x=new XMLHttpRequest();x.open('POST','/api/upload?kind='+kind);
+    x.setRequestHeader('x-filename',file.name);
+    x.upload.onprogress=e=>{if(e.lengthComputable)$('#msg').textContent=`Uploading ${file.name}: ${Math.round(e.loaded/e.total*100)}%`};
+    x.onload=()=>x.status===200?ok(JSON.parse(x.responseText)):no(new Error('Upload fail'));
+    x.onerror=()=>no(new Error('Upload fail'));x.send(file);
+  });
+}
+async function publish(){
+  const m=$('#msg');
+  try{
+    if(!$('#rights').checked)throw new Error('Rights confirm karna zaroori hai');
+    if(!$('#title').value.trim())throw new Error('Title likho');
+    $('#pub').disabled=true;
+    let poster='';const pf=$('#poster').files[0];
+    if(pf)poster=(await up(pf,'poster')).file;
+    const versions=[];
+    for(const d of document.querySelectorAll('.ver')){
+      const f=d.querySelector('.f').files[0];if(!f)continue;
+      const u=await up(f,'file');
+      versions.push({language:d.querySelector('.l').value||'Hindi',quality:d.querySelector('.q').value,label:d.querySelector('.lb').value,file:u.file,size:u.size});
+    }
+    const r=await fetch('/api/admin/titles',{method:'POST',body:JSON.stringify({title:$('#title').value,type:$('#type').value,year:$('#year').value,description:$('#desc').value,poster,versions,rights:true})});
+    const j=await r.json();if(!r.ok)throw new Error(j.error);
+    m.style.color='#4ade80';m.textContent='✔ Publish ho gaya! Home page par dikh raha hai.';
+    $('#title').value=$('#desc').value='';$('#vers').innerHTML='';addVer();list();
+  }catch(e){m.style.color='#f87171';m.textContent=e.message}
+  $('#pub').disabled=false;
+}
+async function list(){
+  const t=await (await fetch('/api/titles')).json();
+  $('#list').innerHTML=t.map(x=>`<div class="t"><span>${esc(x.title)} <small style="color:var(--mut)">(${x.versions.length} files)</small></span><button class="btn s" onclick="del('${x.id}')">Delete</button></div>`).join('')||'<span style="color:var(--mut)">Kuch nahi</span>';
+}
+async function del(id){if(!confirm('Delete karein?'))return;await fetch('/api/admin/titles/'+id,{method:'DELETE'});list()}
+fetch('/api/me').then(r=>r.json()).then(j=>{if(j.admin)show()});
+</script></body></html>
